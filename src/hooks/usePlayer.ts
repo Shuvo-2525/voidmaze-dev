@@ -1,0 +1,86 @@
+'use client';
+
+import { useState, useEffect, useCallback } from 'react';
+import { MazeData, PlayerState } from '@/types/game';
+
+interface UsePlayerProps {
+    maze: MazeData | null;
+    startPosition?: { x: number; y: number };
+    onReachEnd?: () => void;
+}
+
+export function usePlayer({ maze, startPosition, onReachEnd }: UsePlayerProps) {
+    const [player, setPlayer] = useState<PlayerState>({
+        id: 'local-player',
+        x: 1,
+        y: 1,
+        color: '#ffffff', // White player
+    });
+
+    const move = useCallback((dx: number, dy: number) => {
+        setPlayer(prev => {
+            if (!maze) return prev;
+            const nextX = prev.x + dx;
+            const nextY = prev.y + dy;
+
+            // Collision Check
+            if (
+                nextY >= 0 && nextY < maze.height &&
+                nextX >= 0 && nextX < maze.width &&
+                maze.grid[nextY][nextX].type !== 'wall'
+            ) {
+                // Check Win
+                if (nextX === maze.end.x && nextY === maze.end.y) {
+                    if (onReachEnd) onReachEnd();
+                }
+                return { ...prev, x: nextX, y: nextY };
+            }
+            return prev;
+        });
+    }, [maze, onReachEnd]);
+
+    useEffect(() => {
+        if (maze) {
+            if (startPosition) {
+                setPlayer((p) => ({ ...p, x: startPosition.x, y: startPosition.y }));
+            } else {
+                setPlayer((p) => ({ ...p, x: maze.start.x, y: maze.start.y }));
+            }
+        }
+    }, [maze, startPosition]);
+
+    useEffect(() => {
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
+                e.preventDefault();
+            }
+            switch (e.key) {
+                case 'ArrowUp':
+                case 'w':
+                case 'W':
+                    move(0, -1);
+                    break;
+                case 'ArrowDown':
+                case 's':
+                case 'S':
+                    move(0, 1);
+                    break;
+                case 'ArrowLeft':
+                case 'a':
+                case 'A':
+                    move(-1, 0);
+                    break;
+                case 'ArrowRight':
+                case 'd':
+                case 'D':
+                    move(1, 0);
+                    break;
+            }
+        };
+
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [move]);
+
+    return { player, move };
+}

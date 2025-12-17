@@ -1,0 +1,212 @@
+'use client';
+
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { generateMaze } from '@/lib/maze/generator';
+import { MazeData, PlayerState } from '@/types/game';
+import { usePlayer } from '@/hooks/usePlayer';
+import { MazeGrid } from './MazeGrid';
+import { TouchControls } from '@/components/ui/TouchControls';
+import { soundManager } from '@/lib/audio';
+import { GameService } from '@/lib/gameService';
+
+interface GameViewportProps {
+    initialLevel?: number;
+    difficulty: 'easy' | 'medium' | 'hard';
+    roomId?: string | null;
+    playerId?: string;
+    isHost?: boolean;
+    onLevelComplete: (nextLevel: number) => void;
+    onExitCallback?: () => void;
+}
+
+export function GameViewport({
+    initialLevel = 1,
+    difficulty,
+    roomId,
+    playerId,
+    isHost = true,
+    onLevelComplete,
+    onExitCallback
+}: GameViewportProps) {
+    const [level, setLevel] = useState(initialLevel);
+    const [maze, setMaze] = useState<MazeData | null>(null);
+    const [gameStatus, setGameStatus] = useState<'playing' | 'won'>('playing');
+    const [otherPlayer, setOtherPlayer] = useState<{ x: number, y: number, level?: number } | null>(null);
+
+    // Difficulty scaling
+    const getDimensions = useCallback((lvl: number, diff: 'easy' | 'medium' | 'hard') => {
+        let base = 15;
+        let growth = 2;
+
+        if (diff === 'medium') { base = 25; growth = 4; }
+        if (diff === 'hard') { base = 35; growth = 6; }
+
+        const size = base + (lvl - 1) * growth;
+        return { w: size, h: size };
+    }, []);
+
+    // Initial Setup (Gen or Sub)
+    useEffect(() => {
+        if (roomId && playerId) {
+            console.log("Subscribing to room", roomId);
+            const unsub = GameService.subscribeToRoom(roomId, (data) => {
+                // Determine if we need to set initial host maze (Level 1)
+                if (!maze && data.mazeData && level === 1) {
+                    setMaze(JSON.parse(data.mazeData));
+                }
+
+                const otherId = data.hostId === playerId ? data.guestId : data.hostId;
+                if (otherId && data.players[otherId]) {
+                    const newData = data.players[otherId];
+                    setOtherPlayer(prev => {
+                        if (!prev) return newData;
+                        // Simple equality check to avoid re-renders if data hasn't effectively changed
+                        if (prev.x === newData.x && prev.y === newData.y && prev.level === newData.level) {
+                            return prev;
+                        }
+                        return newData;
+                    });
+                }
+            });
+            return () => unsub();
+        } else {
+            // Single Player Init
+            const { w, h } = getDimensions(level, difficulty);
+            const newMaze = generateMaze(w, h);
+            setMaze(newMaze);
+            setGameStatus('playing');
+        }
+    }, [roomId, playerId, level, difficulty, getDimensions]);
+
+    // Level Regen for Race Mode (Level > 1)
+    useEffect(() => {
+        if (roomId && level > 1) {
+            const { w, h } = getDimensions(level, difficulty);
+            // Generate local independent maze for race
+            const newMaze = generateMaze(w, h);
+            setMaze(newMaze);
+        }
+    }, [level, roomId, difficulty, getDimensions]);
+
+    const nextLevel = () => {
+        const next = level + 1;
+        setLevel(next);
+        onLevelComplete(next);
+    };
+
+    const handleLevelComplete = useCallback(() => {
+        if (gameStatus === 'won') return;
+
+        if (level >= 3) {
+            soundManager.playWin();
+            setGameStatus('won');
+        } else {
+            soundManager.playPortalHum();
+            nextLevel();
+        }
+    }, [gameStatus, level]);
+
+    // Determine Spawn: Host TL, Guest BR.
+    const startPos = useMemo(() => {
+        return maze ? (isHost ? { x: 1, y: 1 } : { x: maze.width - 2, y: maze.height - 2 }) : undefined;
+    }, [maze, isHost]);
+
+    const { player, move } = usePlayer({
+        maze,
+        startPosition: startPos,
+        onReachEnd: handleLevelComplete
+    });
+
+    const handleMove = (dx: number, dy: number) => {
+        move(dx, dy);
+        soundManager.playClick();
+    };
+
+    // Sync Position with Level
+    useEffect(() => {
+        if (roomId && playerId) {
+            GameService.updatePosition(roomId, playerId, player.x, player.y, level);
+        }
+    }, [player.x, player.y, roomId, playerId, level]);
+
+    const allPlayers = [player];
+    // Only show other player if same level
+    if (otherPlayer && (typeof otherPlayer.level === 'undefined' || otherPlayer.level === level)) {
+        allPlayers.push({ id: 'other', x: otherPlayer.x, y: otherPlayer.y, color: '#ff0000' } as any);
+    }
+
+    return (
+        <div className="flex flex-col items-center justify-center min-h-screen bg-black text-white font-mono p-4 animate-in fade-in duration-1000">
+            {/* Ghost Indicator */}
+            {otherPlayer?.level && otherPlayer.level > level && (
+                <div className="absolute top-4 right-4 text-xs text-red-500 animate-pulse bg-black/50 px-2 py-1 border border-red-900 rounded z-50">
+                    VOID SIGNAL: DEPTH {otherPlayer.level}
+                </div>
+            )}
+
+            <div className="w-full max-w-4xl flex justify-between items-end mb-8 px-4 border-b border-white/20 pb-4">
+                <div>
+                    <h1 className="text-2xl font-bold tracking-widest uppercase">VoidMaze</h1>
+                    <div className="flex gap-6 text-xs text-zinc-500 mt-1 uppercase tracking-wider">
+                        <span>Depth: {level}</span>
+                        <span>Mode: {difficulty} {roomId ? (isHost ? '(HOST)' : '(GUEST)') : ''}</span>
+                    </div>
+                </div>
+                <div className="flex gap-4 items-center">
+                    {roomId && (
+                        <div className="text-xs bg-zinc-900 border border-zinc-700 px-2 py-1 tracking-widest">
+                            CODE: <span className="text-white font-bold">{roomId}</span>
+                        </div>
+                    )}
+                    <button
+                        onClick={onExitCallback}
+                        className="text-xs text-zinc-600 hover:text-white uppercase tracking-widest transition-colors"
+                    >
+                        Exit Simulation
+                    </button>
+                </div>
+            </div>
+
+            {maze ? (
+                <div className="relative group">
+                    {/* Fog Effect */}
+                    <div className="absolute -inset-10 bg-gradient-radial from-transparent via-black/20 to-black pointer-events-none z-10" />
+
+                    <MazeGrid maze={maze} players={allPlayers} />
+
+                    {gameStatus === 'won' && (
+                        <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/80 backdrop-blur-[2px]">
+                            <div className="text-center p-8 border border-white bg-black animate-in fade-in zoom-in duration-300 shadow-[0_0_50px_rgba(255,255,255,0.2)]">
+                                <h2 className="text-xl mb-6 tracking-widest uppercase">
+                                    {roomId ? 'Architect of the Void' : 'Portal Stabilized'}
+                                </h2>
+                                {level < 3 ? (
+                                    <button
+                                        onClick={nextLevel}
+                                        className="px-8 py-3 bg-white text-black font-bold uppercase tracking-wider hover:bg-zinc-200 transition-colors"
+                                    >
+                                        Enter Portal
+                                    </button>
+                                ) : (
+                                    <div className="text-xs text-zinc-400 uppercase tracking-widest">
+                                        Sequence Complete
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            ) : (
+                <div className="animate-pulse text-zinc-500 text-sm tracking-widest uppercase">
+                    {roomId ? 'Synchronizing Void...' : 'Constructing Layout...'}
+                </div>
+            )}
+
+            <div className="mt-12 text-[10px] text-zinc-700 uppercase tracking-[0.2em]">
+                Move: WASD / Arrows • Objective: Center
+            </div>
+
+            <TouchControls onMove={handleMove} />
+        </div>
+    );
+}
