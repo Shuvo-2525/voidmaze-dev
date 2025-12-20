@@ -19,7 +19,8 @@ export interface RoomData {
     hostId: string;
     guestId: string | null;
     difficulty: 'easy' | 'medium' | 'hard';
-    status: 'waiting' | 'playing';
+    status: 'waiting' | 'playing' | 'finished';
+    winnerId?: string;
     level: number;
     mazeData: string; // Serialized JSON
     players: Record<string, { x: number; y: number; level?: number; lastSeen: any }>; // Minimal sync data
@@ -79,6 +80,14 @@ export const GameService = {
         const roomRef = doc(db, 'rooms', roomId);
         await updateDoc(roomRef, {
             status: 'playing'
+        });
+    },
+
+    async endGame(roomId: string, winnerId: string) {
+        const roomRef = doc(db, 'rooms', roomId);
+        await updateDoc(roomRef, {
+            status: 'finished',
+            winnerId
         });
     },
 

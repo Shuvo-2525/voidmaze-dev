@@ -30,7 +30,7 @@ export function GameViewport({
 }: GameViewportProps) {
     const [level, setLevel] = useState(initialLevel);
     const [maze, setMaze] = useState<MazeData | null>(null);
-    const [gameStatus, setGameStatus] = useState<'playing' | 'won'>('playing');
+    const [gameStatus, setGameStatus] = useState<'playing' | 'won' | 'lost'>('playing');
     const [otherPlayer, setOtherPlayer] = useState<{ x: number, y: number, level?: number } | null>(null);
 
     // Difficulty scaling
@@ -89,6 +89,14 @@ export function GameViewport({
                         return newData;
                     });
                 }
+                // Check for Game Over
+                if (data.status === 'finished' && data.winnerId) {
+                    if (data.winnerId === playerId) {
+                        setGameStatus('won');
+                    } else {
+                        setGameStatus('lost');
+                    }
+                }
             });
             return () => unsub();
         } else {
@@ -112,11 +120,14 @@ export function GameViewport({
     }, [level, roomId, difficulty, getDimensions]);
 
     const handleLevelComplete = useCallback(async () => {
-        if (gameStatus === 'won') return;
+        if (gameStatus === 'won' || gameStatus === 'lost') return;
 
         if (level >= 3) {
             soundManager.playWin();
             setGameStatus('won');
+            if (roomId && playerId) {
+                await GameService.endGame(roomId, playerId);
+            }
         } else {
             soundManager.playPortalHum();
 
@@ -221,7 +232,7 @@ export function GameViewport({
                     {gameStatus === 'won' && (
                         <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/80 backdrop-blur-[2px]">
                             <div className="text-center p-8 border border-white bg-black animate-in fade-in zoom-in duration-300 shadow-[0_0_50px_rgba(255,255,255,0.2)]">
-                                <h2 className="text-xl mb-6 tracking-widest uppercase">
+                                <h2 className="text-xl mb-6 tracking-widest uppercase text-green-400">
                                     {roomId ? 'Architect of the Void' : 'Portal Stabilized'}
                                 </h2>
                                 {level < 3 ? (
@@ -236,6 +247,25 @@ export function GameViewport({
                                         Sequence Complete
                                     </div>
                                 )}
+                            </div>
+                        </div>
+                    )}
+
+                    {gameStatus === 'lost' && (
+                        <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/90 backdrop-blur-[4px]">
+                            <div className="text-center p-8 border border-red-900 bg-black animate-in fade-in zoom-in duration-300 shadow-[0_0_50px_rgba(255,0,0,0.1)]">
+                                <h2 className="text-xl mb-6 tracking-widest uppercase text-red-600">
+                                    Void Consumed You
+                                </h2>
+                                <div className="text-xs text-zinc-500 uppercase tracking-widest mb-4">
+                                    Another Entity Escaped
+                                </div>
+                                <button
+                                    onClick={onExitCallback}
+                                    className="px-8 py-3 bg-zinc-900 border border-zinc-700 text-white font-bold uppercase tracking-wider hover:bg-zinc-800 transition-colors"
+                                >
+                                    Exit Simulation
+                                </button>
                             </div>
                         </div>
                     )}
