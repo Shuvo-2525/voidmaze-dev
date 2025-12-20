@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { MazeData, PlayerState } from '@/types/game';
 
 interface UsePlayerProps {
@@ -39,8 +39,11 @@ export function usePlayer({ maze, startPosition, onReachEnd }: UsePlayerProps) {
         });
     }, [maze, onReachEnd]);
 
+    const initializedMazeRef = useRef<MazeData | null>(null);
+
     useEffect(() => {
-        if (maze) {
+        if (maze && initializedMazeRef.current !== maze) {
+            initializedMazeRef.current = maze;
             if (startPosition) {
                 setPlayer((p) => ({ ...p, x: startPosition.x, y: startPosition.y }));
             } else {

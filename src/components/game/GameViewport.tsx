@@ -51,8 +51,10 @@ export function GameViewport({
             console.log("Subscribing to room", roomId);
             const unsub = GameService.subscribeToRoom(roomId, (data) => {
                 // Determine if we need to set initial host maze (Level 1)
-                if (!maze && data.mazeData && level === 1) {
-                    setMaze(JSON.parse(data.mazeData));
+                // Determine if we need to set initial host maze (Level 1)
+                // Use functional update to avoid stale closure on 'maze'
+                if (data.mazeData && level === 1) {
+                    setMaze(prev => prev ? prev : JSON.parse(data.mazeData));
                 }
 
                 const otherId = data.hostId === playerId ? data.guestId : data.hostId;
