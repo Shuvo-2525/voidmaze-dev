@@ -7,7 +7,8 @@ import {
     onSnapshot,
     updateDoc,
     serverTimestamp,
-    arrayUnion
+    arrayUnion,
+    deleteField
 } from 'firebase/firestore';
 import { MazeData, PlayerState } from '@/types/game';
 
@@ -21,6 +22,10 @@ export interface RoomData {
     difficulty: 'easy' | 'medium' | 'hard';
     status: 'waiting' | 'playing' | 'finished';
     winnerId?: string;
+    rematch?: {
+        requesterId: string;
+        status: 'pending' | 'rejected';
+    };
     level: number;
     mazeData: string; // Serialized JSON
     players: Record<string, { x: number; y: number; level?: number; lastSeen: any }>; // Minimal sync data
@@ -88,6 +93,39 @@ export const GameService = {
         await updateDoc(roomRef, {
             status: 'finished',
             winnerId
+        });
+    },
+
+    async requestRematch(roomId: string, requesterId: string) {
+        const roomRef = doc(db, 'rooms', roomId);
+        await updateDoc(roomRef, {
+            rematch: {
+                requesterId,
+                status: 'pending'
+            }
+        });
+    },
+
+    async rejectRematch(roomId: string) {
+        const roomRef = doc(db, 'rooms', roomId);
+        await updateDoc(roomRef, {
+            'rematch.status': 'rejected'
+        });
+    },
+
+    async acceptRematch(roomId: string, initialMaze: MazeData) {
+        const roomRef = doc(db, 'rooms', roomId);
+        // Reset room state
+        await updateDoc(roomRef, {
+            status: 'playing',
+            level: 1,
+            mazeData: JSON.stringify(initialMaze),
+            winnerId: deleteField(), // Remove winnerId
+            rematch: deleteField(),  // Remove rematch
+            // Reset player positions? 
+            // We can't easily reset nested map values in one go without knowing IDs or doing a full set (merge).
+            // But GameViewport handles position updates based on level change mostly.
+            // We should probably explicitly reset players if possible, OR rely on clients to snap when they see Level 1.
         });
     },
 

@@ -48,6 +48,9 @@ export function GameViewport({
     // Initial Setup (Gen or Sub)
     // Track server state to coordinate level transitions
     const serverState = useRef<{ level: number, mazeData: string | null }>({ level: 1, mazeData: null });
+    const rematchState = useRef<{ requesterId: string, status: 'pending' | 'rejected' } | undefined>(undefined);
+    // Force re-render on rematch update
+    const [rematchUpdate, setRematchUpdate] = useState(0);
 
     // Initial Setup (Gen or Sub)
     useEffect(() => {
@@ -97,6 +100,25 @@ export function GameViewport({
                         setGameStatus('lost');
                     }
                 }
+
+                // Track Rematch
+                if (data.rematch) {
+                    rematchState.current = data.rematch;
+                    setRematchUpdate(prev => prev + 1);
+                } else if (rematchState.current) {
+                    // Rematch cleared (game started)
+                    rematchState.current = undefined;
+                    setRematchUpdate(prev => prev + 1);
+                }
+
+                // Handle Game Reset (Rematch Accepted)
+                // Reset if server is playing and we are finished (won/lost) OR if server forces Level 1 while we are deeper
+                if (data.status === 'playing' && (gameStatus === 'won' || gameStatus === 'lost' || (data.level === 1 && level > 1))) {
+                    console.log("Game reset detected!");
+                    setGameStatus('playing');
+                    setLevel(data.level);
+                    if (data.mazeData) setMaze(JSON.parse(data.mazeData));
+                }
             });
             return () => unsub();
         } else {
@@ -106,7 +128,7 @@ export function GameViewport({
             setMaze(newMaze);
             setGameStatus('playing');
         }
-    }, [roomId, playerId, level, difficulty, getDimensions]);
+    }, [roomId, playerId, level, difficulty, getDimensions, gameStatus]);
 
     // Single Player Level Regen (Level > 1) 
     // Multiplayer handles this in handleLevelComplete/nextLevel
@@ -169,7 +191,8 @@ export function GameViewport({
     const { player, move } = usePlayer({
         maze,
         startPosition: startPos,
-        onReachEnd: handleLevelComplete
+        onReachEnd: handleLevelComplete,
+        isActive: gameStatus === 'playing'
     });
 
     const handleMove = (dx: number, dy: number) => {
@@ -243,8 +266,29 @@ export function GameViewport({
                                         Enter Portal
                                     </button>
                                 ) : (
-                                    <div className="text-xs text-zinc-400 uppercase tracking-widest">
-                                        Sequence Complete
+                                    <div className="flex flex-col gap-4">
+                                        <div className="text-xs text-zinc-400 uppercase tracking-widest mb-4">
+                                            Sequence Complete
+                                        </div>
+                                        {roomId && (
+                                            <RematchControls
+                                                roomId={roomId}
+                                                playerId={playerId!}
+                                                rematchState={rematchState.current}
+                                                onReset={() => {
+                                                    // Trigger reset if needed, though subscription handles it
+                                                }}
+                                                onExit={onExitCallback || (() => { })}
+                                            />
+                                        )}
+                                        {!roomId && (
+                                            <button
+                                                onClick={onExitCallback}
+                                                className="px-8 py-3 bg-white text-black font-bold uppercase tracking-wider hover:bg-zinc-200 transition-colors"
+                                            >
+                                                Exit Simulation
+                                            </button>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -260,12 +304,22 @@ export function GameViewport({
                                 <div className="text-xs text-zinc-500 uppercase tracking-widest mb-4">
                                     Another Entity Escaped
                                 </div>
-                                <button
-                                    onClick={onExitCallback}
-                                    className="px-8 py-3 bg-zinc-900 border border-zinc-700 text-white font-bold uppercase tracking-wider hover:bg-zinc-800 transition-colors"
-                                >
-                                    Exit Simulation
-                                </button>
+                                {roomId ? (
+                                    <RematchControls
+                                        roomId={roomId}
+                                        playerId={playerId!}
+                                        rematchState={rematchState.current}
+                                        onReset={() => { }}
+                                        onExit={onExitCallback || (() => { })}
+                                    />
+                                ) : (
+                                    <button
+                                        onClick={onExitCallback}
+                                        className="px-8 py-3 bg-zinc-900 border border-zinc-700 text-white font-bold uppercase tracking-wider hover:bg-zinc-800 transition-colors"
+                                    >
+                                        Exit Simulation
+                                    </button>
+                                )}
                             </div>
                         </div>
                     )}
@@ -280,7 +334,118 @@ export function GameViewport({
                 Move: WASD / Arrows • Objective: Center
             </div>
 
-            <TouchControls onMove={handleMove} />
+            {gameStatus === 'playing' && <TouchControls onMove={handleMove} />}
         </div>
     );
+}
+
+function RematchControls({ roomId, playerId, rematchState, onReset, onExit }: {
+    roomId: string,
+    playerId: string,
+    rematchState?: { requesterId: string, status: 'pending' | 'rejected' },
+    onReset: () => void,
+    onExit: () => void
+}) {
+    const [loading, setLoading] = useState(false);
+
+    const handleInvite = async () => {
+        setLoading(true);
+        await GameService.requestRematch(roomId, playerId);
+    };
+
+    const handleAccept = async () => {
+        setLoading(true);
+        // Gen new maze
+        const newMaze = generateMaze(15, 15);
+        await GameService.acceptRematch(roomId, newMaze);
+        onReset();
+    };
+
+    const handleReject = async () => {
+        setLoading(true);
+        await GameService.rejectRematch(roomId);
+        onExit();
+    };
+
+    if (!rematchState) {
+        return (
+            <div className="flex gap-4 justify-center">
+                <button
+                    onClick={onExit}
+                    className="px-6 py-2 border border-zinc-700 hover:bg-zinc-800 text-white uppercase tracking-wider text-xs"
+                >
+                    Exit
+                </button>
+                <button
+                    onClick={handleInvite}
+                    disabled={loading}
+                    className="px-6 py-2 bg-white text-black font-bold uppercase tracking-wider hover:bg-zinc-200 transition-colors text-xs"
+                >
+                    {loading ? 'Sending...' : 'Rematch?'}
+                </button>
+            </div>
+        );
+    }
+
+    if (rematchState.status === 'pending') {
+        if (rematchState.requesterId === playerId) {
+            return (
+                <div className="text-zinc-500 text-xs animate-pulse uppercase tracking-widest">
+                    Waiting for opponent...
+                </div>
+            );
+        } else {
+            return (
+                <div className="flex flex-col gap-2 items-center bg-zinc-900 p-4 border border-zinc-700">
+                    <div className="text-xs text-white uppercase tracking-widest mb-2">
+                        Rematch Invitation
+                    </div>
+                    <div className="flex gap-4">
+                        <button
+                            onClick={handleReject}
+                            className="px-4 py-2 border border-red-900 text-red-500 hover:bg-red-900/20 uppercase tracking-wider text-xs"
+                        >
+                            Reject
+                        </button>
+                        <button
+                            onClick={handleAccept}
+                            className="px-4 py-2 bg-white text-black font-bold uppercase tracking-wider hover:bg-zinc-200 text-xs"
+                        >
+                            Accept
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+    }
+
+    if (rematchState.status === 'rejected') {
+        if (rematchState.requesterId === playerId) {
+            return (
+                <div className="flex flex-col gap-2 items-center">
+                    <div className="text-red-500 text-xs uppercase tracking-widest font-bold">
+                        The coward rejected your invitation
+                    </div>
+                    <button
+                        onClick={onExit}
+                        className="mt-2 px-6 py-2 border border-zinc-700 hover:bg-zinc-800 text-white uppercase tracking-wider text-xs"
+                    >
+                        Return to Base
+                    </button>
+                </div>
+            );
+        } else {
+            // Rejecter logic (should have exited, but if lingered)
+            return (
+                <button
+                    onClick={onExit}
+                    className="px-6 py-2 border border-zinc-700 hover:bg-zinc-800 text-white uppercase tracking-wider text-xs"
+                >
+                    Exit
+                </button>
+            );
+        }
+    }
+
+    return null;
 }

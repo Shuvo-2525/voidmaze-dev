@@ -7,9 +7,10 @@ interface UsePlayerProps {
     maze: MazeData | null;
     startPosition?: { x: number; y: number };
     onReachEnd?: () => void;
+    isActive?: boolean;
 }
 
-export function usePlayer({ maze, startPosition, onReachEnd }: UsePlayerProps) {
+export function usePlayer({ maze, startPosition, onReachEnd, isActive = true }: UsePlayerProps) {
     const [player, setPlayer] = useState<PlayerState>({
         id: 'local-player',
         x: 1,
@@ -18,6 +19,8 @@ export function usePlayer({ maze, startPosition, onReachEnd }: UsePlayerProps) {
     });
 
     const move = useCallback((dx: number, dy: number) => {
+        if (!isActive) return; // Block movement if inactive
+
         setPlayer(prev => {
             if (!maze) return prev;
             const nextX = prev.x + dx;
@@ -37,7 +40,7 @@ export function usePlayer({ maze, startPosition, onReachEnd }: UsePlayerProps) {
             }
             return prev;
         });
-    }, [maze, onReachEnd]);
+    }, [maze, onReachEnd, isActive]);
 
     const initializedMazeRef = useRef<MazeData | null>(null);
 
@@ -53,6 +56,8 @@ export function usePlayer({ maze, startPosition, onReachEnd }: UsePlayerProps) {
     }, [maze, startPosition]);
 
     useEffect(() => {
+        if (!isActive) return; // Don't listen to keys if inactive
+
         const handleKeyDown = (e: KeyboardEvent) => {
             if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
                 e.preventDefault();
@@ -83,7 +88,7 @@ export function usePlayer({ maze, startPosition, onReachEnd }: UsePlayerProps) {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [move]);
+    }, [move, isActive]);
 
     return { player, move };
 }
