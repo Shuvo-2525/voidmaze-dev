@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { generateMaze } from '@/lib/maze/generator';
 import { MazeData, PlayerState } from '@/types/game';
 import { usePlayer } from '@/hooks/usePlayer';
@@ -46,15 +46,35 @@ export function GameViewport({
     }, []);
 
     // Initial Setup (Gen or Sub)
+    // Track server state to coordinate level transitions
+    const serverState = useRef<{ level: number, mazeData: string | null }>({ level: 1, mazeData: null });
+
+    // Initial Setup (Gen or Sub)
     useEffect(() => {
         if (roomId && playerId) {
             console.log("Subscribing to room", roomId);
             const unsub = GameService.subscribeToRoom(roomId, (data) => {
-                // Determine if we need to set initial host maze (Level 1)
-                // Determine if we need to set initial host maze (Level 1)
-                // Use functional update to avoid stale closure on 'maze'
-                if (data.mazeData && level === 1) {
-                    setMaze(prev => prev ? prev : JSON.parse(data.mazeData));
+                // Update Ref with latest server info
+                serverState.current = {
+                    level: data.level,
+                    mazeData: data.mazeData
+                };
+
+                // Sync Maze for ALL levels if server matches our level
+                // This ensures if we joined late or generated differently, we snap to server.
+                if (data.mazeData && data.level === level) {
+                    setMaze(prev => {
+                        if (!prev) return JSON.parse(data.mazeData);
+
+                        // Deep check to prevent unnecessary ref updates (which reset player)
+                        if (JSON.stringify(prev) === data.mazeData) {
+                            return prev;
+                        }
+
+                        // Server has a authoritative maze that differs from ours -> Sync.
+                        console.log("Syncing maze from server...");
+                        return JSON.parse(data.mazeData);
+                    });
                 }
 
                 const otherId = data.hostId === playerId ? data.guestId : data.hostId;
@@ -80,23 +100,18 @@ export function GameViewport({
         }
     }, [roomId, playerId, level, difficulty, getDimensions]);
 
-    // Level Regen for Race Mode (Level > 1)
+    // Single Player Level Regen (Level > 1) 
+    // Multiplayer handles this in handleLevelComplete/nextLevel
     useEffect(() => {
-        if (roomId && level > 1) {
+        if (!roomId && level > 1) {
             const { w, h } = getDimensions(level, difficulty);
-            // Generate local independent maze for race
             const newMaze = generateMaze(w, h);
             setMaze(newMaze);
+            setGameStatus('playing');
         }
     }, [level, roomId, difficulty, getDimensions]);
 
-    const nextLevel = () => {
-        const next = level + 1;
-        setLevel(next);
-        onLevelComplete(next);
-    };
-
-    const handleLevelComplete = useCallback(() => {
+    const handleLevelComplete = useCallback(async () => {
         if (gameStatus === 'won') return;
 
         if (level >= 3) {
@@ -104,9 +119,36 @@ export function GameViewport({
             setGameStatus('won');
         } else {
             soundManager.playPortalHum();
-            nextLevel();
+
+            const nextLvl = level + 1;
+
+            if (roomId) {
+                // Multiplayer Sync Logic
+                // Check if server already has the next level
+                if (serverState.current.level >= nextLvl && serverState.current.mazeData) {
+                    console.log("Using existing server maze for level", nextLvl);
+                    const serverMaze = JSON.parse(serverState.current.mazeData);
+                    setMaze(serverMaze);
+                    setLevel(nextLvl);
+                    // We must notify server we are now at this level (position update handles this usually, but explicit level set is good)
+                } else {
+                    // We are the first! Generate and Upload.
+                    console.log("First to level", nextLvl, "- Generating...");
+                    const { w, h } = getDimensions(nextLvl, difficulty);
+                    const newMaze = generateMaze(w, h);
+
+                    // Optimistic update
+                    setMaze(newMaze);
+                    setLevel(nextLvl);
+
+                    await GameService.nextLevel(roomId, nextLvl, newMaze);
+                }
+            } else {
+                // Single Player
+                setLevel(nextLvl);
+            }
         }
-    }, [gameStatus, level]);
+    }, [gameStatus, level, roomId, difficulty, getDimensions]);
 
     // Determine Spawn: Host TL, Guest BR.
     const startPos = useMemo(() => {
@@ -184,7 +226,7 @@ export function GameViewport({
                                 </h2>
                                 {level < 3 ? (
                                     <button
-                                        onClick={nextLevel}
+                                        onClick={handleLevelComplete}
                                         className="px-8 py-3 bg-white text-black font-bold uppercase tracking-wider hover:bg-zinc-200 transition-colors"
                                     >
                                         Enter Portal
